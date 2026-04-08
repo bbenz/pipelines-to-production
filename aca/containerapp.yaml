@@ -1,0 +1,46 @@
+# Azure Container Apps deployment configuration
+# Deploy with: az containerapp up --name order-service --source .
+# Or use this YAML with: az containerapp create --yaml aca/containerapp.yaml
+
+location: eastus
+type: Microsoft.App/containerApps
+properties:
+  managedEnvironmentId: /subscriptions/<sub-id>/resourceGroups/<rg>/providers/Microsoft.App/managedEnvironments/<env-name>
+  configuration:
+    ingress:
+      external: true
+      targetPort: 8080
+      transport: http
+    registries:
+      - server: <your-acr>.azurecr.io
+        identity: system
+  template:
+    containers:
+      - name: order-service
+        image: <your-acr>.azurecr.io/order-service:latest
+        resources:
+          cpu: 0.5
+          memory: 1Gi
+        probes:
+          - type: Readiness
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          - type: Liveness
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 15
+    scale:
+      minReplicas: 1
+      maxReplicas: 10
+      rules:
+        - name: cpu-scaling
+          custom:
+            type: cpu
+            metadata:
+              type: Utilization
+              value: "70"

@@ -1,0 +1,72 @@
+name: AI-Accelerated Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  build-and-analyze:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'microsoft'
+
+      - name: Build with Maven
+        run: mvn clean verify 2>&1 | tee build-output.txt
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+
+      - name: Install Copilot CLI
+        run: npm install -g @github/copilot
+
+      - name: AI Build Analysis
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_PAT }}
+        run: |
+          copilot -p "Review the build output in build-output.txt. Summarize: \
+            (1) whether the build passed or failed, \
+            (2) any test failures with root cause analysis, \
+            (3) any deprecation warnings, \
+            (4) dependency issues. \
+            Write a concise report to build-report.md" \
+            --allow-tool='shell(cat:*)' \
+            --allow-tool=write \
+            --no-ask-user
+          cat build-report.md >> "$GITHUB_STEP_SUMMARY"
+
+  docker-build:
+    needs: build-and-analyze
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'microsoft'
+
+      - name: Build JAR
+        run: mvn clean package -DskipTests
+
+      - name: Build Docker image
+        run: docker build -t order-service:${{ github.sha }} .
