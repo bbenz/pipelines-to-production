@@ -74,13 +74,95 @@ curl http://localhost:8080/api/orders/search?name=alice
 
 ### Option 1: Azure Kubernetes Service (AKS)
 
-```bash
-# Build and push the Docker image
-docker build -t <your-acr>.azurecr.io/order-service:latest .
-docker push <your-acr>.azurecr.io/order-service:latest
+The `k8s/` directory includes a deployment script that creates all Azure resources from scratch:
 
-# Apply the Kubernetes manifests
-kubectl apply -f k8s/
+```bash
+# Make the script executable
+chmod +x k8s/deploy-to-aks.sh
+
+# Edit the environment variables at the top of the script:
+#   RESOURCE_GROUP, LOCATION, AKS_CLUSTER_NAME, ACR_NAME, etc.
+vi k8s/deploy-to-aks.sh
+
+# Run the script
+./k8s/deploy-to-aks.sh
+```
+
+The script will:
+1. Create a resource group and Azure Container Registry (ACR)
+2. Build and push the Docker image to ACR using `az acr build` (skips if image already exists)
+3. Create an AKS cluster attached to the ACR (skips if cluster already exists)
+4. Install `kubectl` if not already present (downloads the Linux binary directly)
+5. Fetch AKS credentials and set your kubectl context to the new cluster
+6. Patch `deployment.yaml` with the real ACR image reference
+7. Apply all Kubernetes manifests (Deployment, Service, HPA)
+8. Wait for the rollout and display pod/service status
+9. Expose the service via LoadBalancer and wait for the external IP
+10. Print `curl` commands to test the running service
+
+If you already have an AKS cluster, set your kubectl context manually:
+```bash
+# Install kubectl if needed
+az aks install-cli
+
+# Set kubectl to use your existing AKS cluster
+az aks get-credentials \
+  --resource-group <your-resource-group> \
+  --name <your-aks-cluster> \
+  --overwrite-existing
+
+# Verify the context is set
+kubectl config current-context
+
+# If AKS needs pull access to your ACR, attach it
+az aks update \
+  --resource-group <your-resource-group> \
+  --name <your-aks-cluster> \
+  --attach-acr <your-acr-name>
+```
+
+To expose the service externally after deployment:
+```bash
+kubectl patch svc order-service -p '{"spec":{"type":"LoadBalancer"}}'
+```
+
+To tear down all resources:
+```bash
+az group delete --name <your-resource-group> --yes --no-wait
+```
+
+### Test the Service on AKS
+
+After deploying, expose the service and call it with `curl`:
+
+```bash
+# Expose the service with a public IP (if not already LoadBalancer)
+kubectl patch svc order-service -p '{"spec":{"type":"LoadBalancer"}}'
+
+# Wait for the external IP to be assigned (may take 1-2 minutes)
+kubectl get svc order-service --watch
+
+# Once EXTERNAL-IP is assigned, set it as a variable
+export SERVICE_IP=$(kubectl get svc order-service -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+echo "Service IP: ${SERVICE_IP}"
+
+# List all orders (empty initially)
+curl http://${SERVICE_IP}/api/orders
+
+# Create an order
+curl -X POST http://${SERVICE_IP}/api/orders \
+  -H "Content-Type: application/json" \
+  -d '{"customerName":"Alice","product":"Widget","quantity":3,"totalPrice":29.97}'
+
+# List orders again (should show the new order)
+curl http://${SERVICE_IP}/api/orders
+
+# Search by customer name
+curl "http://${SERVICE_IP}/api/orders/search?name=alice"
+
+# Check health endpoints (used by K8s probes)
+curl http://${SERVICE_IP}/actuator/health/readiness
+curl http://${SERVICE_IP}/actuator/health/liveness
 ```
 
 ### Option 2: Azure Container Apps (ACA)

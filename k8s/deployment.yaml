@@ -16,7 +16,7 @@ spec:
     spec:
       containers:
         - name: order-service
-          image: <your-acr>.azurecr.io/order-service:latest
+          image: orderserviceacr.azurecr.io/order-service:latest
           ports:
             - containerPort: 8080
           resources:
