@@ -3,8 +3,13 @@ package com.example.orderservice;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -88,5 +93,81 @@ class OrderServiceTest {
     void calculateTotal_zeroQuantity() {
         BigDecimal total = orderService.calculateTotal(0, new BigDecimal("10.00"));
         assertThat(total).isEqualByComparingTo(BigDecimal.ZERO);
+    }
+
+    // ── Edge case tests ────────────────────────────────────────
+
+    @Test
+    void searchByCustomerName_nullName_throwsException() {
+        orderService.createOrder(new Order(null, "Alice", "Widget", 1, BigDecimal.ONE, null));
+
+        assertThatThrownBy(() -> orderService.searchByCustomerName(null))
+                .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void searchByCustomerName_orderWithNullCustomerName_skipsIt() {
+        orderService.createOrder(new Order(null, null, "Widget", 1, BigDecimal.ONE, null));
+        orderService.createOrder(new Order(null, "Bob", "Gadget", 1, BigDecimal.TEN, null));
+
+        List<Order> results = orderService.searchByCustomerName("Bob");
+
+        assertThat(results).hasSize(1);
+        assertThat(results.get(0).getProduct()).isEqualTo("Gadget");
+    }
+
+    @Test
+    void calculateTotal_negativeQuantity_returnsNegative() {
+        BigDecimal total = orderService.calculateTotal(-2, new BigDecimal("10.00"));
+        assertThat(total).isEqualByComparingTo(new BigDecimal("-20.00"));
+    }
+
+    @Test
+    void calculateTotal_nullUnitPrice_throwsException() {
+        assertThatThrownBy(() -> orderService.calculateTotal(1, null))
+                .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void createOrder_nullCustomerName_stillCreates() {
+        Order order = new Order(null, null, "Widget", 1, BigDecimal.ONE, null);
+        Order created = orderService.createOrder(order);
+
+        assertThat(created.getId()).isNotNull();
+        assertThat(created.getCustomerName()).isNull();
+    }
+
+    @Test
+    void createOrder_negativeQuantity_stillCreates() {
+        Order order = new Order(null, "Alice", "Widget", -5, BigDecimal.ONE, null);
+        Order created = orderService.createOrder(order);
+
+        assertThat(created.getQuantity()).isEqualTo(-5);
+    }
+
+    @Test
+    void concurrentOrderCreation_allOrdersCreated() throws Exception {
+        int threadCount = 20;
+        ExecutorService executor = Executors.newFixedThreadPool(threadCount);
+        List<Future<Order>> futures = new CopyOnWriteArrayList<>();
+
+        for (int i = 0; i < threadCount; i++) {
+            final int idx = i;
+            futures.add(executor.submit(() ->
+                    orderService.createOrder(new Order(null, "Customer-" + idx, "Product", 1, BigDecimal.ONE, null))
+            ));
+        }
+
+        executor.shutdown();
+        for (Future<Order> f : futures) {
+            Order result = f.get();
+            assertThat(result.getId()).isNotNull();
+        }
+
+        // All orders should have unique IDs
+        List<String> ids = orderService.getAllOrders().stream()
+                .map(Order::getId)
+                .toList();
+        assertThat(ids).doesNotHaveDuplicates();
     }
 }
